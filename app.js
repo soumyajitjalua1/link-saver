@@ -117,10 +117,12 @@ $("fSave").onclick = async () => {
     await Store.add(data);
     if (existed) toast("Already saved. Updated it ✔");
   }
+  const wasEdit = editingId;
   closeSheet();
   const { reminderTime } = await Store.getSettings();
-  if (!editingId) toast(`Saved ✔ Reminder at ${Store.formatTime(reminderTime)}`);
+  if (!wasEdit) toast(`Saved ✔ Reminder at ${Store.formatTime(reminderTime)}`);
   render();
+  syncSoon();
 };
 
 $("fab").onclick = () => openSheet();
@@ -167,7 +169,67 @@ $("list").addEventListener("click", async (e) => {
   }
   if (a === "del" && confirm(`Delete "${item.title}"?`)) await Store.remove(id);
   render();
+  syncSoon();
 });
+
+// ---------- Sync with laptop ----------
+let syncTimer = null;
+function syncSoon() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(runSync, 800);
+}
+
+async function runSync(showToast) {
+  const r = await Store.syncNow();
+  await renderSync();
+  if (r.ok) render();
+  if (showToast) toast(r.ok ? "Synced ✔" : r.error || "Not connected");
+  return r;
+}
+
+async function renderSync() {
+  const s = await Store.getSettings();
+  const st = await Store.get("syncStatus", {});
+  const on = !!s.syncToken;
+  $("syncOff").hidden = on;
+  $("syncOn").hidden = !on;
+  $("tokenLink").href = GistSync.TOKEN_URL;
+  $("syncErr").textContent = on ? st.error || "" : "";
+  const when = st.at ? new Date(st.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+  $("syncInfo").textContent = `Connected ✔ Same list as your laptop.${when ? ` Last synced ${when}.` : ""}`;
+  $("syncBadge").textContent = !on ? "" : st.error ? "☁ Sync problem (see Sync section)" : when ? `☁ Synced ${when}` : "☁ Syncing…";
+}
+
+$("connectBtn").onclick = async () => {
+  const token = $("tokenInput").value.trim();
+  if (!/^(ghp_|github_pat_|gho_)\w+/.test(token)) {
+    $("syncErr").textContent = "That doesn't look like a GitHub key (it should start with ghp_).";
+    return;
+  }
+  $("connectBtn").disabled = true;
+  $("connectBtn").textContent = "Connecting…";
+  await Store.saveSettings({ syncToken: token });
+  const r = await Store.syncNow();
+  $("connectBtn").disabled = false;
+  $("connectBtn").textContent = "Connect";
+  if (!r.ok) {
+    await Store.saveSettings({ syncToken: "" });
+    await renderSync();
+    $("syncErr").textContent = r.error;
+    return;
+  }
+  $("tokenInput").value = "";
+  toast("Connected ✔ Lists merged");
+  await renderSync();
+  render();
+};
+$("syncBtn").onclick = () => runSync(true);
+$("disconnectBtn").onclick = async () => {
+  if (!confirm("Stop syncing on this phone? Your links stay on this phone.")) return;
+  await Store.saveSettings({ syncToken: "" });
+  await Store.set("syncStatus", {});
+  renderSync();
+};
 
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll(".tabs button").forEach((x) => x.classList.remove("on"));
@@ -262,15 +324,18 @@ $("importFile").onchange = async () => {
   try {
     const data = JSON.parse(await f.text());
     if (!Array.isArray(data.links)) throw 0;
-    const current = await Store.getLinks();
-    const have = new Set(current.map((l) => Store.normUrl(l.url)));
+    const current = await Store.getRaw();
+    const have = new Set(current.filter((l) => !l.deleted).map((l) => Store.normUrl(l.url)));
+    const ids = new Set(current.map((l) => l.id));
+    const now = new Date().toISOString();
     const extra = data.links
-      .filter((l) => l && l.url && !have.has(Store.normUrl(l.url)))
-      .map(({ hasSnapshot, ...l }) => l);
+      .filter((l) => l && l.url && !l.deleted && !have.has(Store.normUrl(l.url)))
+      .map((l) => ({ ...l, id: ids.has(l.id) ? l.id + "i" : l.id, updatedAt: now }));
     if (!confirm(`Import ${extra.length} new link(s) from this backup?`)) return;
-    await Store.setLinks([...current, ...extra]);
+    await Store.setRaw([...current, ...extra]);
     toast(`Imported ${extra.length} link(s)`);
     render();
+    syncSoon();
   } catch {
     alert("That file isn't a PhD Saver backup.");
   }
@@ -302,13 +367,17 @@ window.addEventListener("appinstalled", () => ($("installTip").hidden = true));
     } catch {}
   }
   await render();
+  await renderSync();
   await handleShare();
+  await runSync();
   setupReminders(false);
 })();
 
-document.addEventListener("visibilitychange", () => {
+document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState === "visible") {
     render();
+    await runSync();
     if (swReg && "Notification" in window && Notification.permission === "granted") Store.maybeRemind(swReg);
   }
 });
+window.addEventListener("online", () => runSync());

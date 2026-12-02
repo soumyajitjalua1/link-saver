@@ -1,7 +1,7 @@
-importScripts("store.js");
+importScripts("sync.js", "store.js");
 
-const CACHE = "phd-saver-v1";
-const SHELL = ["./", "index.html", "style.css", "app.js", "store.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
+const CACHE = "phd-saver-v2";
+const SHELL = ["./", "index.html", "style.css", "app.js", "store.js", "sync.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -32,7 +32,8 @@ self.addEventListener("fetch", (e) => {
 
 // Android Chrome wakes the installed app now and then; remind if it's past reminder time.
 self.addEventListener("periodicsync", (e) => {
-  if (e.tag === "phd-reminder") e.waitUntil(Store.maybeRemind(self.registration));
+  // Sync first, so links saved on the laptop are included in the reminder.
+  if (e.tag === "phd-reminder") e.waitUntil(Store.syncNow().then(() => Store.maybeRemind(self.registration)));
 });
 
 self.addEventListener("notificationclick", (e) => {

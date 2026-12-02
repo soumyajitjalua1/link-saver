@@ -14,6 +14,7 @@
 <header>
   <h1>🎓 PhD Saver</h1>
   <div id="summary">Loading…</div>
+  <div id="syncBadge"></div>
 </header>
 
 <div id="installTip" class="tip" hidden>
@@ -30,6 +31,23 @@
 <input id="search" type="search" placeholder="Search…">
 
 <main id="list"></main>
+
+<section class="panel" id="syncPanel">
+  <h2>☁ Sync with laptop</h2>
+  <div id="syncOff">
+    <p class="hint" style="margin-top:0">Keeps the same list on your phone and laptop, saved in a private (secret) Gist on your GitHub. Do this once on each device:</p>
+    <ol class="steps">
+      <li><a id="tokenLink" target="_blank" rel="noopener">Open GitHub → create a key</a>. Only <b>gist</b> is ticked. Set <b>Expiration</b> to <b>No expiration</b>, then tap <b>Generate token</b>.</li>
+      <li>Copy the key (it starts with <code>ghp_</code>) and paste it below. Use the <b>same key</b> on your laptop.</li>
+    </ol>
+    <div class="row"><input id="tokenInput" type="password" autocomplete="off" placeholder="Paste key: ghp_…"><button id="connectBtn" class="primary small">Connect</button></div>
+  </div>
+  <div id="syncOn" hidden>
+    <p id="syncInfo" class="hint" style="margin-top:0"></p>
+    <div class="btns"><button id="syncBtn">↻ Sync now</button><button id="disconnectBtn">Disconnect</button></div>
+  </div>
+  <p id="syncErr" class="msg"></p>
+</section>
 
 <section class="panel" id="settings">
   <h2>⏰ Evening reminder</h2>
@@ -71,6 +89,7 @@
 
 <div id="toast" hidden></div>
 
+<script src="sync.js"></script>
 <script src="store.js"></script>
 <script src="app.js"></script>
 </body>

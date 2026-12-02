@@ -33,8 +33,34 @@ const Store = {
     });
   },
 
-  getLinks() { return this.get("links", []); },
-  setLinks(links) { return this.set("links", links); },
+  // Raw list includes deleted "tombstones" (needed for sync); getLinks() hides them.
+  getRaw() { return this.get("links", []); },
+  setRaw(links) { return this.set("links", links); },
+  async getLinks() { return (await this.getRaw()).filter((l) => !l.deleted); },
+
+  _syncing: null,
+  // Sync with the laptop through GitHub (needs sync.js loaded). Returns {ok, error, skipped}.
+  syncNow() {
+    if (typeof GistSync === "undefined") return Promise.resolve({ skipped: true });
+    if (this._syncing) return this._syncing;
+    this._syncing = (async () => {
+      const s = await this.getSettings();
+      if (!s.syncToken) return { skipped: true };
+      try {
+        const local = await this.getRaw();
+        const { links, gistId } = await GistSync.sync(s.syncToken, await this.get("syncGistId", ""), local);
+        await this.set("syncGistId", gistId);
+        if (JSON.stringify(links) !== JSON.stringify(local)) await this.setRaw(links);
+        await this.set("syncStatus", { at: new Date().toISOString(), error: "" });
+        return { ok: true };
+      } catch (e) {
+        const error = GistSync.errorText(e);
+        await this.set("syncStatus", { at: (await this.get("syncStatus", {})).at || "", error });
+        return { ok: false, error };
+      }
+    })().finally(() => (this._syncing = null));
+    return this._syncing;
+  },
 
   async getSettings() {
     return { reminderTime: "21:00", ...(await this.get("settings", {})) };
@@ -58,32 +84,33 @@ const Store = {
   },
 
   async add({ url, title, note = "", deadline = "", source = "phone" }) {
-    const links = await this.getLinks();
+    const links = await this.getRaw();
     const n = this.normUrl(url);
-    let item = links.find((l) => this.normUrl(l.url) === n);
+    const now = new Date().toISOString();
+    let item = links.find((l) => !l.deleted && this.normUrl(l.url) === n);
     if (item) {
-      Object.assign(item, { title: title || item.title, note, deadline });
+      Object.assign(item, { title: title || item.title, note, deadline, updatedAt: now });
     } else {
       item = {
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
         url, title: title || this.hostOf(url) || url, note, deadline,
-        status: "pending", source, savedAt: new Date().toISOString(),
+        status: "pending", source, savedAt: now, updatedAt: now,
       };
       links.unshift(item);
     }
-    await this.setLinks(links);
+    await this.setRaw(links);
     return item;
   },
 
   async update(id, patch) {
-    const links = await this.getLinks();
+    const links = await this.getRaw();
     const item = links.find((l) => l.id === id);
-    if (item) Object.assign(item, patch);
-    await this.setLinks(links);
+    if (item) Object.assign(item, patch, { updatedAt: new Date().toISOString() });
+    await this.setRaw(links);
   },
 
   async remove(id) {
-    await this.setLinks((await this.getLinks()).filter((l) => l.id !== id));
+    await this.update(id, { deleted: true });
   },
 
   daysLeft(deadline) {
